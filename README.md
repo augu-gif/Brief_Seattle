@@ -91,7 +91,7 @@ ainsi que les deux cibles et l'ENERGY STAR Score (vide pour 550 bâtiments, cons
 
 ### Protocole commun
 
-Les trois modèles suivent le même protocole, ce qui permet de les comparer directement :
+Les trois modèles sont évalués de la même façon, sur les mêmes bâtiments :
 
 - **Cible** : `log1p` de la consommation ou des émissions, pour que quelques très grands bâtiments ne dominent pas l'apprentissage.
 - **Découpage** : 80 % pour l'entraînement (1 235 bâtiments), 20 % pour le test (309 bâtiments).
@@ -99,7 +99,7 @@ Les trois modèles suivent le même protocole, ce qui permet de les comparer dir
 - **Métriques** : R² sur le log de la cible, et erreur relative médiane en unités réelles.
 - **Référence** : prédire toujours la moyenne donne un R² proche de 0.
 
-Les résultats de XGBoost sont repris de la présentation du groupe. Ceux de la régression et de la forêt viennent des notebooks du projet.
+**Une différence à garder en tête : les variables.** La régression et la forêt utilisent les 12 variables du jeu nettoyé. XGBoost part du fichier brut, avec les mêmes filtres de lignes, et n'utilise que 7 variables. La comparaison porte donc sur trois approches complètes (variables + modèle), pas sur les algorithmes seuls.
 
 ### Régression linéaire
 
@@ -116,7 +116,20 @@ Variables les plus utilisées : surface (54,1 %), type d'usage (14,5 %), nombre 
 
 ### XGBoost
 
-Des petits arbres construits l'un après l'autre, chacun corrigeant les erreurs des précédents. Meilleur réglage sur 192 testés : 1 000 arbres de profondeur 2, pas d'apprentissage de 0,03, 80 % des bâtiments tirés pour chaque arbre.
+Des petits arbres construits l'un après l'autre, chacun corrigeant les erreurs des précédents.
+
+**7 variables** : surface des bâtiments, nombre d'étages, nombre de bâtiments, âge, nombre d'usages, type d'usage et district (`CouncilDistrictCode`). La surface n'est pas passée au log : un arbre compare seulement « plus grand » ou « plus petit », donc le log ne changerait rien.
+
+Une recherche complète (`GridSearchCV`) teste **192 combinaisons** pour chaque cible. Meilleurs réglages, sans l'ENERGY STAR Score :
+
+| | Énergie | Émissions |
+|---|---|---|
+| Nombre d'arbres | 1 000 | 100 |
+| Pas d'apprentissage | 0,03 | 0,1 |
+| Profondeur | 2 | 3 |
+| Bâtiments tirés par arbre | 80 % | 80 % |
+
+Variables les plus importantes pour l'énergie (baisse du R² sur le test quand on mélange la colonne) : surface (0,862) et type d'usage (0,276), loin devant les autres (0,020 au plus).
 
 ## Partie 4 — Comparaison des modèles
 
@@ -128,7 +141,7 @@ Des petits arbres construits l'un après l'autre, chacun corrigeant les erreurs 
 | R² validation croisée | 0,732 | 0,717 | **0,742** |
 | Écart (surapprentissage) | **0,03** | 0,24 | 0,09 |
 | R² test | **0,727** | 0,684 | 0,690 |
-| Erreur relative médiane (test) | **34,8 %** | 36,5 % | 37 % |
+| Erreur relative médiane (test) | **34,8 %** | 36,5 % | 37,4 % |
 
 ### Émissions de CO₂
 
@@ -138,7 +151,9 @@ Des petits arbres construits l'un après l'autre, chacun corrigeant les erreurs 
 | R² validation croisée | 0,544 | 0,535 | **0,580** |
 | Écart (surapprentissage) | **0,05** | 0,40 | 0,13 |
 | R² test | **0,547** | 0,481 | 0,490 |
-| Erreur relative médiane (test) | **54,7 %** | 59,3 % | non communiquée |
+| Erreur relative médiane (test) | **54,7 %** | 59,3 % | 63,3 % |
+
+Les erreurs relatives médianes de XGBoost ont été recalculées avec les réglages de son notebook, qui ne les affiche pas.
 
 ### Analyse
 
@@ -153,19 +168,22 @@ La **régression linéaire** est retenue. Elle fait presque jeu égal avec XGBoo
 
 ### Intérêt de l'ENERGY STAR Score
 
-Gain de R² en validation croisée quand on ajoute le score, sur les 994 bâtiments qui en ont un :
+R² en validation croisée, sans puis avec le score :
 
-| | Énergie | Émissions |
-|---|---|---|
-| Régression linéaire | 0,787 → 0,860 (+0,073) | 0,587 → 0,637 (+0,050) |
-| Forêt aléatoire | 0,769 → 0,838 (+0,068) | 0,569 → 0,605 (+0,036) |
+| | Bâtiments utilisés | Énergie | Émissions |
+|---|---|---|---|
+| Régression linéaire | 994, tous avec un score | 0,787 → 0,860 (+0,073) | 0,587 → 0,637 (+0,050) |
+| Forêt aléatoire | 994, tous avec un score | 0,769 → 0,838 (+0,068) | 0,569 → 0,605 (+0,036) |
+| XGBoost | 1 235, dont une partie sans score | 0,742 → 0,789 (+0,047) | 0,580 → 0,611 (+0,031) |
 
-La présentation du groupe indique aussi un gain d'environ 0,06 avec XGBoost.
+Le gain de XGBoost **ne se compare pas directement** aux deux autres. XGBoost accepte les cases vides, il a donc été testé aussi sur des bâtiments sans score, pour lesquels le score n'apporte rien : le gain est dilué. Sur le test, son R² passe de 0,690 à 0,747 pour l'énergie et de 0,490 à 0,535 pour les émissions.
 
 Le gain est réel, mais le score est **calculé à partir de la consommation mesurée**. Il n'existe donc pas pour un bâtiment jamais mesuré, et il manque pour 550 des 1 544 bâtiments. Il n'aide pas à éviter les relevés, qui est le but du projet.
 
 ## Limites
 
+- XGBoost n'utilise pas les mêmes variables que les deux autres modèles, et les 16 bâtiments à 0 étage n'y sont pas corrigés.
+- Le meilleur réglage de XGBoost pour l'énergie est au bord de la grille testée (profondeur minimale, nombre d'arbres maximal) : un meilleur réglage existe peut-être au-delà.
 - La médiane des étages est calculée avant la séparation entraînement / test. C'est une légère fuite, limitée à 16 bâtiments.
 - Le test ne compte que 309 bâtiments et un seul découpage a été utilisé : de petits écarts entre modèles peuvent venir du tirage.
 - L'erreur reste importante pour un bâtiment pris seul. Les prédictions donnent un ordre de grandeur et ne remplacent pas un relevé.
